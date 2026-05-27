@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>台灣地址批量轉經緯度工具</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f7f9;
+            color: #333;
+        }
+        h1 { color: #2c3e50; text-align: center; }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        .notice {
+            background-color: #e8f4fd;
+            border-left: 4px solid #2196F3;
+            padding: 10px 15px;
+            margin-bottom: 20px;
+            font-size: 0.9em;
+        }
+        textarea {
+            width: 100%;
+            height: 200px;
+            padding: 10px;
+            box-sizing: border-box;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 14px;
+            resize: vertical;
+        }
+        .controls {
+            margin: 20px 0;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        button {
+            padding: 12px 24px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+        }
+        button:hover { background-color: #45a049; }
+        button:disabled { background-color: #cccccc; cursor: not-allowed; }
+        #stopBtn { background-color: #f44336; }
+        #stopBtn:hover { background-color: #da190b; }
+        .progress-box {
+            margin: 20px 0;
+            display: none;
+        }
+        .progress-bar {
+            width: 100%;
+            background-color: #e0e0e0;
+            padding: 3px;
+            border-radius: 3px;
+            box-shadow: inset 0 1px 3px rgba(0,0,0,.2);
+        }
+        .progress-fill {
+            display: block;
+            height: 22px;
+            background-color: #2196F3;
+            width: 0%;
+            border-radius: 4px;
+            transition: width 0.2s ease-in-out;
+        }
+        .status-text {
+            margin-top: 5px;
+            font-weight: bold;
+            display: flex;
+            justify-content: space-between;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+        }
+        th, td {
+            border: 1px solid #ddd;
+            padding: 10px;
+            text-align: left;
+            font-size: 14px;
+        }
+        th { background-color: #f2f2f2; }
+        .success { color: green; }
+        .fail { color: red; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🗺️ 台灣地址批量轉經緯度工具</h1>
+    
+    <div class="notice">
+        <strong>💡 使用說明：</strong><br>
+        1. 請在下方框內貼上地址，<strong>每行筆一個地址</strong>（支援幾千筆）。<br>
+        2. 由於使用的是免費 OpenStreetMap API，為了避免被伺服器封鎖，程式設定每筆查詢之間會<strong>強制延遲 1.2 秒</strong>。幾千筆資料會需要跑數小時，請保持網頁開啟不要關閉。
+    </div>
+
+    <textarea id="addressInput" placeholder="請貼上地址，例如：&#10;台中市西區台灣大道二段XXX號&#10;台北市信義區信義路五段7號"></textarea>
+
+    <div class="controls">
+        <button id="startBtn" onclick="startConversion()">開始批次轉換</button>
+        <button id="stopBtn" onclick="stopConversion()" style="display:none;">停止轉換</button>
+        <button id="downloadBtn" onclick="downloadCSV()" style="display:none; background-color: #008CBA;">💾 下載 CSV 結果檔</button>
+    </div>
+
+    <div class="progress-box" id="progressBox">
+        <div class="progress-bar">
+            <span class="progress-fill" id="progressFill"></span>
+        </div>
+        <div class="status-text">
+            <span id="statusMessage">準備轉換...</span>
+            <span id="percentage">0%</span>
+        </div>
+    </div>
+
+    <div id="resultBox" style="display:none;">
+        <h3>📊 即時轉換預覽（僅顯示最新 10 筆）</h3>
+        <table id="resultTable">
+            <thead>
+                <tr>
+                    <th>序號</th>
+                    <th>原始地址</th>
+                    <th>緯度 (Latitude)</th>
+                    <th>經度 (Longitude)</th>
+                    <th>狀態</th>
+                </tr>
+            </thead>
+            <tbody id="resultBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    let isRunning = false;
+    let results = []; // 儲存所有轉換結果
+    let currentIndex = 0;
+    let addresses = [];
+
+    async function startConversion() {
+        const input = document.getElementById('addressInput').value.trim();
+        if (!input) {
+            alert('請輸入至少一個地址！');
+            return;
+        }
+
+        addresses = input.split('\n').map(addr => addr.trim()).filter(addr => addr.length > 0);
+        
+        // 初始化介面
+        isRunning = true;
+        results = [];
+        currentIndex = 0;
+        document.getElementById('startBtn').disabled = true;
+        document.getElementById('addressInput').disabled = true;
+        document.getElementById('stopBtn').style.display = 'inline-block';
+        document.getElementById('downloadBtn').style.display = 'none';
+        document.getElementById('progressBox').style.display = 'block';
+        document.getElementById('resultBox').style.display = 'block';
+        document.getElementById('resultBody').innerHTML = '';
+
+        // 開始依序迴圈處理
+        for (let i = currentIndex; i < addresses.length; i++) {
+            if (!isRunning) break;
+            
+            currentIndex = i;
+            const address = addresses[i];
+            updateProgress(i, addresses.length, `正在轉換第 ${i+1} 筆：${address}`);
+
+            const coord = await geocodeAddress(address);
+            
+            const resultItem = {
+                id: i + 1,
+                address: address,
+                lat: coord ? coord.lat : '查無結果',
+                lng: coord ? coord.lng : '查無結果',
+                status: coord ? '成功' : '失敗'
+            };
+            
+            results.push(resultItem);
+            renderTableRow(resultItem);
+
+            // 嚴格遵守 API 使用規範：每次請求完後強制休息 1200 毫秒
+            if (i < addresses.length - 1 && isRunning) {
+                await new Promise(resolve => setTimeout(resolve, 1200));
+            }
+        }
+
+        // 結束轉換處理
+        finishConversion();
+    }
+
+    // 呼叫 OpenStreetMap Nominatim API 進行地理編碼
+    async function geocodeAddress(address) {
+        // 自動加上「台灣」關鍵字確保精準度
+        const queryAddress = address.startsWith('台灣') ? address : '台灣 ' + address;
+        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(queryAddress)}&limit=1`;
+        
+        try {
+            const response = await fetch(url, {
+                headers: {
+                    'User-Agent': 'TaiwanBatchGeocodingTool/1.0' // 政策要求必須加 User-Agent
+                }
+            });
+            if (!response.ok) return null;
+            const data = await response.json();
+            
+            if (data && data.length > 0) {
+                return {
+                    lat: parseFloat(data[0].lat).toFixed(6),
+                    lng: parseFloat(data[0].lon).toFixed(6)
+                };
+            }
+            return null;
+        } catch (error) {
+            console.error('API 請求出錯:', error);
+            return null;
+        }
+    }
+
+    function updateProgress(current, total, message) {
+        const percent = Math.round((current / total) * 100);
+        document.getElementById('progressFill').style.width = percent + '%';
+        document.getElementById('percentage').innerText = percent + '%';
+        document.getElementById('statusMessage').innerText = message;
+    }
+
+    function renderTableRow(item) {
+        const tbody = document.getElementById('resultBody');
+        const tr = document.createElement('tr');
+        
+        tr.innerHTML = `
+            <td>${item.id}</td>
+            <td>${item.address}</td>
+            <td>${item.lat}</td>
+            <td>${item.lng}</td>
+            <td class="${item.status === '成功' ? 'success' : 'fail'}">${item.status}</td>
+        `;
+        
+        // 為了避免瀏覽器吃滿幾千行網頁卡死，我們只保留最新 10 筆在畫面上展示
+        if (tbody.children.length >= 10) {
+            tbody.removeChild(tbody.firstChild);
+        }
+        tbody.appendChild(tr);
+    }
+
+    function stopConversion() {
+        isRunning = false;
+        document.getElementById('statusMessage').innerText = '使用者已手動停止。';
+        finishConversion();
+    }
+
+    function finishConversion() {
+        isRunning = false;
+        document.getElementById('startBtn').disabled = false;
+        document.getElementById('addressInput').disabled = false;
+        document.getElementById('stopBtn').style.display = 'none';
+        
+        if (results.length > 0) {
+            document.getElementById('downloadBtn').style.display = 'inline-block';
+            updateProgress(results.length, addresses.length, `轉換結束！共完成 ${results.length} 筆資料。`);
+        }
+    }
+
+    // 將資料打包匯出成 Excel 可讀的 CSV 檔案
+    function downloadCSV() {
+        // 加入 UTF-8 BOM 確保 Excel 打開不會亂碼
+        let csvContent = "\uFEFF"; 
+        csvContent += "序號,原始地址,緯度(Latitude),經度(Longitude),狀態\n";
+        
+        results.forEach(r => {
+            // 防止地址內有逗號導致 CSV 錯格
+            const safeAddress = r.address.replace(/"/g, '""');
+            csvContent += `${r.id},"${safeAddress}",${r.lat},${r.lng},${r.status}\n`;
+        });
+        
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.setAttribute("href", url);
+        link.setAttribute("download", "批量地址轉換結果.csv");
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+</script>
+
+</body>
+</html>
